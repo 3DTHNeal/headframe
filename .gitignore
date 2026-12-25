@@ -1,0 +1,31 @@
+.venv/
+__pycache__/
+*.pyc
+
+# Private data never lives in this repository. These patterns are a second line of
+# defense: tools/check_public.py is the first, and it also reads the git history.
+/data/
+/private/
+# Local output. tools/check_public.py refuses it too.
+/out/
+/.headframe-home
+*.db
+*.db-shm
+*.db-wal
+.env
+
+# The example's database is rebuilt when it's needed.
+/example/data/
+
+# Tool caches and build output
+.coverage
+.mypy_cache/
+.ruff_cache/
+.tested/
+*.egg-info/
+build/
+dist/
+
+# Claude Code worktrees and per-machine Claude settings
+.claude/worktrees/
+.claude/settings.local.json

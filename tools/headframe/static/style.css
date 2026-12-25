@@ -1,0 +1,29 @@
+/* The shell's layout. Every colour, space and face comes from specimen.css, which the server builds from the mirror in
+   design/specimen: never a literal value here. A project sets its metal by pointing --metal-lo, --metal-mid and
+   --metal-hi at its own ramp's steps in this file. */
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font-sans)}
+.topbar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-4);padding:var(--space-2) var(--space-4);background:var(--surface);border-bottom:1px solid var(--line)}
+.topbar .name{font:650 18px/1.2 var(--font-display)}
+#tabs{display:flex;flex-wrap:wrap;gap:var(--space-1)}
+#tabs .sp-btn[aria-current=page]{background:var(--surface-2);border-color:var(--metal-lo)}
+main{max-width:72rem;margin:0 auto;padding:var(--space-6) var(--space-4)}
+main:focus{outline:none}
+a{color:var(--accent-ink)}
+h1,h2{font-family:var(--font-display);line-height:1.2}
+h1{font-size:28px;margin:0 0 var(--space-4)}
+h2{font-size:20px;margin:var(--space-8) 0 var(--space-3)}
+.muted{color:var(--ink-2)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-md);padding:var(--space-4);margin:0 0 var(--space-4);overflow-wrap:anywhere}
+.row{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:center}
+.error{color:var(--bad)}
+.good{color:var(--good)}
+.warn{color:var(--warn)}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius-md);padding:var(--space-1) var(--space-2);max-width:100%}
+textarea{width:100%;min-height:12rem;font-family:var(--font-mono);font-size:13px}
+pre,code{font-family:var(--font-mono);font-size:13px}
+pre{background:var(--surface-2);padding:var(--space-3);border-radius:var(--radius-sm);overflow:auto;white-space:pre-wrap}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:var(--space-1) var(--space-2);border-bottom:1px solid var(--line);vertical-align:top}
+#notice{position:fixed;bottom:var(--space-4);left:50%;transform:translateX(-50%);max-width:min(40rem,calc(100% - 2rem));background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius-md);padding:var(--space-2) var(--space-4);box-shadow:var(--shadow-lift)}
+@media (max-width:40rem){main{padding:var(--space-4) var(--space-2)}}

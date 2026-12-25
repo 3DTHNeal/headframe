@@ -1,0 +1,15 @@
+# The example workspace that ships with the code. Everything in it is fictional.
+# With nothing naming a workspace of your own, commands read this one.
+name = "Example"
+created = 2026-11-10
+
+# Every setting, commented out with its default. The Settings tab edits these, and a test holds this list to the one in
+# tools/headframe/settings.py.
+[dashboard]
+# port = 8790
+# allowed_hosts = []
+# check_updates = true
+
+[claude]
+# model = "opus"
+# effort = "high"

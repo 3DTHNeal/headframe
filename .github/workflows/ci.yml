@@ -1,0 +1,259 @@
+name: CI
+
+# This is a template, and a project made from it may be private. A private repository pays for Actions out of a monthly
+# allowance, at a rate that depends on the runner: Windows costs about 1.7 times Linux, macOS about 10 times. So a pull
+# request tests on Linux alone, and Windows and macOS are tested twice a week and on demand.
+# A merge isn't tested again: the pull request was tested as merged, and the scheduled run tests main.
+on:
+  pull_request:
+  schedule:
+    - cron: "23 7 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run still going on the one before it. Other runs all finish, and a
+# scheduled run never waits on, or replaces, a run started by hand on the same commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    needs: due
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.due.outputs.due == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: tools/requirements*.txt
+      - run: python -m pip install -r tools/requirements.txt -r tools/requirements-dev.txt
+      # Settings for both are in pyproject.toml.
+      - run: python -m ruff check tools
+      - run: python -m mypy
+      # Each pull request's changelog note is a file in changelog.d/. This holds every one to a shape that folds.
+      - run: python tools/changelog.py --check
+      - name: The installed command runs
+        run: |
+          python -m pip install -e .
+          headframe --version
+          headframe where
+
+  # A scheduled run tests main on every system only when main has changed since the last scheduled run that passed on all
+  # of them, so a quiet week costs three minutes of Linux: this, all-passed and report. One that found no macOS runner
+  # hasn't passed on all of them, so main is tested again. One started by hand always tests.
+  due:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      - id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          passed=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=schedule&status=success&branch=main&per_page=1" --jq '.workflow_runs[0] // empty | "\(.id) \(.head_sha)"')
+          if [ -n "$passed" ]; then
+            untested=$(gh api "repos/$REPO/actions/runs/${passed% *}/jobs?per_page=100" --jq '[.jobs[] | select(.conclusion == "cancelled")] | length')
+            if [ "$untested" != 0 ]; then passed=; fi
+          fi
+          if [ "$EVENT" = workflow_dispatch ] || [ "${passed#* }" != "$SHA" ]; then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "main hasn't changed since $SHA passed on every system, so it isn't tested again."
+          fi
+
+  test:
+    # The oldest Python supported and the newest. On Linux alone for a pull request, and on Linux, Windows and macOS when
+    # the schedule or a person starts it: see the note at the top.
+    needs: due
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.due.outputs.due == 'true') }}
+    name: test (${{ matrix.os }}, ${{ matrix.python }})
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        python: ["3.11", "3.14"]
+        # One cell judges coverage.
+        include:
+          - os: ubuntu-latest
+            python: "3.14"
+            coverage: true
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A key for what the tests can read: every tracked file except the Markdown outside tools/ and example/, which
+      # leaves out the changelog notes and the docs. CHANGELOG.md stays in, since a test may read it, and so
+      # does the guide's page on Claude runs, whose example a test runs.
+      - id: code
+        shell: bash
+        run: |
+          key=$({ git ls-files -s -- . ':(exclude)*.md'; git ls-files -s -- 'tools/*.md' 'example/*.md' CHANGELOG.md docs/inside-claude-runs.md; } | git hash-object --stdin)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      # When the same code already passed in this cell, on this pull request or on main, the rest is skipped. A push
+      # that only adds a changelog note or edits the docs passes in seconds. One that brings in new code from main runs
+      # everything, since that combination hasn't been tested.
+      - id: passed
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tested
+          key: tested-${{ matrix.os }}-${{ matrix.python }}-${{ steps.code.outputs.key }}
+          lookup-only: true
+      - if: steps.passed.outputs.cache-hit == 'true'
+        run: echo "This code already passed in this cell, so its tests are skipped."
+      - if: steps.passed.outputs.cache-hit != 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: tools/requirements*.txt
+      - if: steps.passed.outputs.cache-hit != 'true'
+        run: python -m pip install -r tools/requirements.txt -r tools/requirements-dev.txt
+      # Lets the privacy check's tests read a real PDF. Windows runners get pdftotext with Git. macOS runners have none,
+      # so those tests skip there; Linux and Windows run them.
+      # On Linux its packages are kept between runs, so a run doesn't fail when the runner can't reach Ubuntu's mirror.
+      # Kept packages are for one Ubuntu release: a new one starts over.
+      - id: ubuntu
+        if: steps.passed.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        run: echo "release=$(. /etc/os-release && echo "$VERSION_ID")" >> "$GITHUB_OUTPUT"
+      - if: steps.passed.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/apt-kept/poppler
+          key: apt-kept-poppler-${{ runner.arch }}-${{ steps.ubuntu.outputs.release }}
+      - if: steps.passed.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        run: bash .github/apt-kept.sh poppler poppler-utils
+      # A temporary folder is reached through a link on macOS and by a short name on Windows, so one Linux cell has a link
+      # too: a path that's compared as a test spelled it, not as the code made it, fails there on a pull request.
+      - if: steps.passed.outputs.cache-hit != 'true' && !matrix.coverage && runner.os == 'Linux'
+        run: |
+          ln -s "$(mktemp -d)" "$RUNNER_TEMP/linked"
+          TMPDIR="$RUNNER_TEMP/linked" python -m unittest discover -s tools/tests
+      - if: steps.passed.outputs.cache-hit != 'true' && !matrix.coverage && runner.os != 'Linux'
+        run: python -m unittest discover -s tools/tests
+      - if: steps.passed.outputs.cache-hit != 'true' && matrix.coverage
+        run: python -m coverage run -m unittest discover -s tools/tests
+      # The floor is fail_under in pyproject.toml.
+      - if: steps.passed.outputs.cache-hit != 'true' && matrix.coverage
+        run: python -m coverage report
+      - if: steps.passed.outputs.cache-hit != 'true'
+        shell: bash
+        run: mkdir -p .tested && echo "${{ steps.code.outputs.key }}" > .tested/key
+      - if: steps.passed.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tested
+          key: tested-${{ matrix.os }}-${{ matrix.python }}-${{ steps.code.outputs.key }}
+
+  # The README promises the command line works with nothing installed. This holds it to that.
+  bare-run:
+    needs: due
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.due.outputs.due == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: python tools/headframe.py --version
+      - name: With nothing naming a workspace, commands read the example
+        run: test "$(python tools/headframe.py where 2>/dev/null)" = "$PWD/example"
+
+  # Never skipped, since a changelog note or a docs page can leak as well as code can.
+  privacy:
+    needs: due
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.due.outputs.due == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Gitleaks lists a pull request's commits to scan them, which needs read access to pull requests.
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # pdftotext reads the example PDFs. Without it the check refuses them, since nothing would vouch for their pages.
+      # Its packages are kept between runs, as in the test job.
+      - id: ubuntu
+        run: echo "release=$(. /etc/os-release && echo "$VERSION_ID")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/apt-kept/poppler
+          key: apt-kept-poppler-${{ runner.arch }}-${{ steps.ubuntu.outputs.release }}
+      - run: bash .github/apt-kept.sh poppler poppler-utils
+      # The built-in layer only. The denylist stays on the owner's machine, in the pre-push hook.
+      - run: python tools/check_public.py
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The one check a ruleset for main needs to require. It fails when any job above failed or was cancelled, so adding,
+  # renaming or dropping a job or a matrix cell needs no change to the ruleset. tools/ci_passed.py says how it judges, and
+  # why not by needs.*.result.
+  all-passed:
+    if: always()
+    needs: [lint, due, test, bare-run, privacy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      untested: ${{ steps.judged.outputs.untested }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: judged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+          CELLS: ${{ github.event_name == 'pull_request' && 2 || 6 }}
+        run: python3 tools/ci_passed.py
+
+  # Nobody watches a scheduled run, so its result is kept in an issue: one is opened when it fails, commented on while it
+  # keeps failing, and closed when it passes again on every system. GitHub also emails whoever last changed the schedule.
+  # When GitHub starts no job at all, as over a spending limit, it doesn't start this one either, and no issue is opened.
+  report:
+    if: always() && github.event_name == 'schedule'
+    needs: all-passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.all-passed.result }}
+          UNTESTED: ${{ needs.all-passed.outputs.untested }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: Scheduled CI failed on main
+        run: |
+          open=$(gh issue list --app github-actions --state open --search "\"$TITLE\" in:title" --json number,title --jq "map(select(.title == \"$TITLE\"))[0].number // \"\"")
+          if [ "$RESULT" = success ] && [ -n "$UNTESTED" ]; then
+            echo "Nothing failed, but this wasn't tested, so an open issue stays open: $UNTESTED"
+          elif [ "$RESULT" = success ]; then
+            if [ -n "$open" ]; then
+              gh issue close "$open" --comment "Passed again: $RUN"
+            fi
+          elif [ -n "$open" ]; then
+            gh issue comment "$open" --body "Still failing: $RUN"
+          else
+            gh issue create --title "$TITLE" --body "The scheduled run on Linux, Windows and macOS failed: $RUN"
+          fi

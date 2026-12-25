@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{name}}</title>
+<link rel="stylesheet" href="/static/specimen.css">
+<link rel="stylesheet" href="/static/style.css">
+<!-- tab styles -->
+</head>
+<body>
+<header class="topbar">
+  <span class="name">{{name}}</span>
+  <nav id="tabs" aria-label="Tabs"></nav>
+</header>
+<span class="sp-seam" aria-hidden="true"></span>
+<main id="main" tabindex="-1">
+  <p class="muted">Loading…</p>
+</main>
+<div id="notice" role="status" aria-live="polite" hidden></div>
+<script src="/static/app.js"></script>
+<!-- tab scripts -->
+</body>
+</html>
